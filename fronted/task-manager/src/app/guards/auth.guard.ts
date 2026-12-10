@@ -30,6 +30,8 @@ export class AuthGuard implements CanActivate {
       const tokenExpired = tokenPayload.exp * 1000 < Date.now();
 
       if (tokenExpired) {
+        this.authService.logout();
+        this.router.navigate(['/login']);
         return false;
       }
     } catch (error) {

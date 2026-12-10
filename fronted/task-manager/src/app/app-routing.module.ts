@@ -16,11 +16,6 @@ const routes: Routes = [
     canActivate: [AuthGuard],
   },
   {
-    path: '',
-    redirectTo: 'home',
-    pathMatch: 'full',
-  },
-  {
     path: 'login',
     loadChildren: () =>
       import('./pages/login/login.module').then((m) => m.LoginPageModule),
@@ -40,11 +35,17 @@ const routes: Routes = [
   },
   {
     path: 'trash',
-    loadChildren: () => import('./pages/trash/trash.module').then( m => m.TrashPageModule)
+    loadChildren: () =>
+      import('./pages/trash/trash.module').then((m) => m.TrashPageModule),
+    canActivate: [AuthGuard],
   },
   {
     path: 'notificaciones',
-    loadChildren: () => import('./pages/notificaciones/notificaciones.module').then( m => m.NotificacionesPageModule)
+    loadChildren: () =>
+      import('./pages/notificaciones/notificaciones.module').then(
+        (m) => m.NotificacionesPageModule,
+      ),
+    canActivate: [AuthGuard],
   },
 ];
 
