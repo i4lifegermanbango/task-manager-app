@@ -1,3 +1,4 @@
+
 const express = require("express");
 const router = express.Router();
 const Invitacion = require("../models/Invitacion");
@@ -18,55 +19,101 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
+// D-03: Validación de identificadores
+const validId = (id) =>
+  typeof id === "string" && /^[a-fA-F0-9]{24}$/.test(id);
+
 // ============ POST ============
 
 router.post("/invitaciones", auth, upload.single("image"), async (req, res) => {
   try {
     if (req.userRol !== "administrador") {
-      return res.status(403).json({ error: "Acceso denegado" });
+      return res.status(403).json({
+        error: "Acceso denegado",
+      });
     }
 
-    const { title, userId, tags, mensaje } = req.body; // 👈 añadido mensaje
+    const { title, userId, tags, mensaje } = req.body;
 
-    if (!title)
-      return res.status(400).json({ error: "El titulo es obligatorio" });
+    if (typeof title !== "string" || !title.trim()) {
+      return res.status(400).json({
+        error: "El título es obligatorio",
+      });
+    }
+
+    if (!validId(userId)) {
+      return res.status(400).json({
+        error: "Identificador de usuario no válido",
+      });
+    }
+
+    if (tags !== undefined && typeof tags !== "string") {
+      return res.status(400).json({
+        error: "Etiquetas no válidas",
+      });
+    }
+
+    if (
+      mensaje !== undefined &&
+      mensaje !== null &&
+      typeof mensaje !== "string"
+    ) {
+      return res.status(400).json({
+        error: "Mensaje no válido",
+      });
+    }
 
     const destinatario = await User.findById(userId);
+
     if (!destinatario) {
-      return res.status(404).json({ error: "Usuario no encontrado" });
+      return res.status(404).json({
+        error: "Usuario no encontrado",
+      });
     }
+
     if (destinatario.rol !== "user") {
-      return res
-        .status(400)
-        .json({ error: "Solo se pueden asignar tareas a usuarios" });
+      return res.status(400).json({
+        error: "Solo se pueden asignar tareas a usuarios",
+      });
     }
 
     let tagIds = [];
+
     if (tags) {
-      const tagArray = tags.split(",").map((t) => t.trim().toLowerCase());
+      const tagArray = tags
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+
       for (const name of tagArray) {
         let tag = await Tag.findOne({ name });
-        if (!tag) tag = await Tag.create({ name });
+
+        if (!tag) {
+          tag = await Tag.create({ name });
+        }
+
         tagIds.push(tag._id);
       }
     }
 
     const tarea = new Task({
-      title,
+      title: title.trim(),
       userId: req.userId,
       userRol: req.userRol,
       image: req.file ? req.file.filename : null,
       tags: tagIds,
       asignada: "limbo",
     });
+
     await tarea.save();
 
     const invitacion = new Invitacion({
       taskId: tarea._id,
       userId,
       estado: "pendiente",
-      mensaje: mensaje || null, // 👈 añadido mensaje
+      mensaje: mensaje || null,
     });
+
     await invitacion.save();
 
     const populated = await Invitacion.findById(invitacion._id)
@@ -76,7 +123,10 @@ router.post("/invitaciones", auth, upload.single("image"), async (req, res) => {
     res.json(populated);
   } catch (error) {
     console.log("ERROR INVITACION:", error);
-    res.status(500).json({ error: "Error al crear invitación" });
+
+    res.status(500).json({
+      error: "Error al crear invitación",
+    });
   }
 });
 
@@ -87,7 +137,6 @@ router.get("/invitaciones", auth, async (req, res) => {
     let invitaciones;
 
     if (req.userRol === "administrador") {
-      // 👈 nueva implementación más limpia
       const tareasAdmin = await Task.find({
         userId: req.userId,
         asignada: "limbo",
@@ -95,18 +144,24 @@ router.get("/invitaciones", auth, async (req, res) => {
 
       const tareaIds = tareasAdmin.map((t) => t._id);
 
-      invitaciones = await Invitacion.find({ taskId: { $in: tareaIds } })
+      invitaciones = await Invitacion.find({
+        taskId: { $in: tareaIds },
+      })
         .populate("taskId")
         .populate("userId", "name email");
     } else {
-      invitaciones = await Invitacion.find({ userId: req.userId })
+      invitaciones = await Invitacion.find({
+        userId: req.userId,
+      })
         .populate("taskId")
         .populate("userId", "name email");
     }
 
     res.json(invitaciones);
   } catch (error) {
-    res.status(500).json({ error: "Error al obtener invitaciones" });
+    res.status(500).json({
+      error: "Error al obtener invitaciones",
+    });
   }
 });
 
@@ -114,12 +169,52 @@ router.get("/invitaciones", auth, async (req, res) => {
 
 router.put("/invitaciones/:id", auth, async (req, res) => {
   try {
-    const invitacion = await Invitacion.findById(req.params.id);
-    if (!invitacion) {
-      return res.status(404).json({ error: "Invitación no encontrada" });
+    const { id } = req.params;
+    const { aceptar } = req.body || {};
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        error: "Identificador no válido",
+      });
     }
 
-    const { aceptar } = req.body;
+    if (typeof aceptar !== "boolean") {
+      return res.status(400).json({
+        error: "Datos no válidos",
+      });
+    }
+
+    const invitacion = await Invitacion.findById(id);
+
+    if (!invitacion) {
+      return res.status(404).json({
+        error: "Invitación no encontrada",
+      });
+    }
+
+    // D-03: Comprobar la propiedad de la invitación
+    if (
+      req.userRol !== "user" ||
+      String(invitacion.userId) !== req.userId
+    ) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
+    }
+
+    if (invitacion.estado !== "pendiente") {
+      return res.status(400).json({
+        error: "La invitación ya ha sido gestionada",
+      });
+    }
+
+    const tarea = await Task.findById(invitacion.taskId);
+
+    if (!tarea || tarea.asignada !== "limbo") {
+      return res.status(400).json({
+        error: "La tarea ya no está disponible",
+      });
+    }
 
     if (aceptar) {
       await Task.findByIdAndUpdate(invitacion.taskId, {
@@ -127,15 +222,25 @@ router.put("/invitaciones/:id", auth, async (req, res) => {
         userRol: "user",
         asignada: "si",
       });
-      await Invitacion.findByIdAndDelete(req.params.id);
-      res.json({ message: "Invitación aceptada" });
+
+      await Invitacion.findByIdAndDelete(id);
+
+      res.json({
+        message: "Invitación aceptada",
+      });
     } else {
       await Task.findByIdAndDelete(invitacion.taskId);
-      await Invitacion.findByIdAndDelete(req.params.id);
-      res.json({ message: "Invitación rechazada y tarea eliminada" });
+
+      await Invitacion.findByIdAndDelete(id);
+
+      res.json({
+        message: "Invitación rechazada y tarea eliminada",
+      });
     }
   } catch (error) {
-    res.status(500).json({ error: "Error al gestionar invitación" });
+    res.status(500).json({
+      error: "Error al gestionar invitación",
+    });
   }
 });
 

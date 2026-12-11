@@ -1,3 +1,4 @@
+
 const express = require("express");
 const router = express.Router();
 const Task = require("../models/Task");
@@ -18,20 +19,34 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
+// D-03: Validación de identificadores
+const validId = (id) =>
+  typeof id === "string" && /^[a-fA-F0-9]{24}$/.test(id);
+
+// D-03: Comprobación de permisos sobre tareas
+const puedeModificar = (req, task) =>
+  req.userRol === "administrador" ||
+  String(task.userId) === req.userId;
+
 // ============ GET ============
 
 router.get("/tasks/deleted", auth, async (req, res) => {
   try {
     let tasks;
+
     if (req.userRol === "administrador") {
       tasks = await Task.find({ deleted: true })
         .populate("tags")
         .populate("userId", "name");
     } else {
-      tasks = await Task.find({ userId: req.userId, deleted: true })
+      tasks = await Task.find({
+        userId: req.userId,
+        deleted: true,
+      })
         .populate("tags")
         .populate("userId", "name");
     }
+
     res.json(tasks);
   } catch (error) {
     res.status(500).json({ error: "Error al obtener tareas" });
@@ -41,8 +56,12 @@ router.get("/tasks/deleted", auth, async (req, res) => {
 router.get("/tasks/asignadas", auth, async (req, res) => {
   try {
     let tasks;
+
     if (req.userRol === "administrador") {
-      tasks = await Task.find({ deleted: false, asignada: "limbo" })
+      tasks = await Task.find({
+        deleted: false,
+        asignada: "limbo",
+      })
         .populate("tags")
         .populate("userId", "name");
     } else {
@@ -54,15 +73,19 @@ router.get("/tasks/asignadas", auth, async (req, res) => {
         .populate("tags")
         .populate("userId", "name");
     }
+
     res.json(tasks);
   } catch (error) {
-    res.status(500).json({ error: "Error al obtener tareas asignadas" });
+    res.status(500).json({
+      error: "Error al obtener tareas asignadas",
+    });
   }
 });
 
 router.get("/tasks", auth, async (req, res) => {
   try {
     let tasks;
+
     if (req.userRol === "administrador") {
       tasks = await Task.find({
         deleted: false,
@@ -79,6 +102,7 @@ router.get("/tasks", auth, async (req, res) => {
         .populate("tags")
         .populate("userId", "name");
     }
+
     res.json(tasks);
   } catch (error) {
     res.status(500).json({ error: "Error al obtener tareas" });
@@ -91,13 +115,25 @@ router.post("/tasks", auth, upload.single("image"), async (req, res) => {
   try {
     const { title, tags } = req.body;
 
-    if (!title)
-      return res.status(400).json({ error: "El titulo es obligatorio" });
+    if (typeof title !== "string" || !title.trim()) {
+      return res.status(400).json({
+        error: "El título es obligatorio",
+      });
+    }
+
+    if (tags !== undefined && typeof tags !== "string") {
+      return res.status(400).json({
+        error: "Etiquetas no válidas",
+      });
+    }
 
     let tagIds = [];
 
     if (tags) {
-      const tagArray = tags.split(",").map((t) => t.trim().toLowerCase());
+      const tagArray = tags
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
 
       for (const name of tagArray) {
         let tag = await Tag.findOne({ name });
@@ -111,7 +147,7 @@ router.post("/tasks", auth, upload.single("image"), async (req, res) => {
     }
 
     const newTask = new Task({
-      title,
+      title: title.trim(),
       userId: req.userId,
       image: req.file ? req.file.filename : null,
       tags: tagIds,
@@ -135,10 +171,26 @@ router.post("/tasks", auth, upload.single("image"), async (req, res) => {
 
 router.put("/tasks/restore-selected", auth, async (req, res) => {
   try {
-    const { ids } = req.body;
+    const { ids } = req.body || {};
+
+    if (!Array.isArray(ids) || !ids.every(validId)) {
+      return res.status(400).json({
+        error: "Identificadores no válidos",
+      });
+    }
+
+    const filtro = {
+      _id: { $in: ids },
+      deleted: true,
+    };
+
+    // D-03: Un usuario solo puede restaurar sus tareas
+    if (req.userRol !== "administrador") {
+      filtro.userId = req.userId;
+    }
 
     const result = await Task.updateMany(
-      { _id: { $in: ids } },
+      filtro,
       { deleted: false },
     );
 
@@ -147,15 +199,21 @@ router.put("/tasks/restore-selected", auth, async (req, res) => {
       modified: result.modifiedCount,
     });
   } catch (error) {
-    res.status(500).json({ error: "Error al restaurar tareas" });
+    res.status(500).json({
+      error: "Error al restaurar tareas",
+    });
   }
 });
 
 router.put("/tasks/restore-all", auth, async (req, res) => {
   try {
     let restore;
+
     if (req.userRol === "administrador") {
-      restore = await Task.updateMany({ deleted: true }, { deleted: false });
+      restore = await Task.updateMany(
+        { deleted: true },
+        { deleted: false },
+      );
     } else {
       restore = await Task.updateMany(
         { deleted: true, userId: req.userId },
@@ -168,14 +226,18 @@ router.put("/tasks/restore-all", auth, async (req, res) => {
       modified: restore.modifiedCount,
     });
   } catch (error) {
-    res.status(500).json({ error: "Error al restaurar tareas" });
+    res.status(500).json({
+      error: "Error al restaurar tareas",
+    });
   }
 });
 
 router.put("/tasks/move-to-delete", auth, async (req, res) => {
   try {
     if (req.userRol !== "administrador") {
-      return res.status(403).json({ error: "Acceso denegado" });
+      return res.status(403).json({
+        error: "Acceso denegado",
+      });
     }
 
     const deleteAll = await Task.updateMany(
@@ -188,7 +250,9 @@ router.put("/tasks/move-to-delete", auth, async (req, res) => {
       modified: deleteAll.modifiedCount,
     });
   } catch (error) {
-    res.status(500).json({ error: "Error al cambiar las tareas" });
+    res.status(500).json({
+      error: "Error al cambiar las tareas",
+    });
   }
 });
 
@@ -197,85 +261,168 @@ router.put("/tasks/move-to-delete", auth, async (req, res) => {
 router.put("/tasks/:id/add-tag", auth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { tagId } = req.body;
+    const { tagId } = req.body || {};
 
-    const task = await Task.findById(id);
-    if (!task) return res.status(404).json({ error: "Tarea no encontrada" });
-
-    if (
-      req.userRol !== "administrador" &&
-      task.userId.toString() !== req.userId
-    ) {
-      return res.status(403).json({ error: "No autorizado" });
+    if (!validId(id) || !validId(tagId)) {
+      return res.status(400).json({
+        error: "Identificadores no válidos",
+      });
     }
 
-    if (!task.tags.includes(tagId)) {
+    const task = await Task.findById(id);
+
+    if (!task) {
+      return res.status(404).json({
+        error: "Tarea no encontrada",
+      });
+    }
+
+    if (!puedeModificar(req, task)) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
+    }
+
+    const tag = await Tag.findById(tagId);
+
+    if (!tag) {
+      return res.status(404).json({
+        error: "Etiqueta no encontrada",
+      });
+    }
+
+    if (!task.tags.some((tag) => String(tag) === tagId)) {
       task.tags.push(tagId);
     }
 
     await task.save();
-    const updatedTask = await Task.findById(id).populate("tags");
+
+    const updatedTask = await Task.findById(id)
+      .populate("tags");
 
     res.json(updatedTask);
   } catch (error) {
-    res.status(500).json({ error: "Error al añadir tag" });
+    res.status(500).json({
+      error: "Error al añadir tag",
+    });
   }
 });
 
 router.put("/tasks/:id/remove-tag", auth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { tagId } = req.body;
+    const { tagId } = req.body || {};
+
+    if (!validId(id) || !validId(tagId)) {
+      return res.status(400).json({
+        error: "Identificadores no válidos",
+      });
+    }
 
     const task = await Task.findById(id);
-    if (!task) return res.status(404).json({ error: "Tarea no encontrada" });
 
-    if (
-      req.userRol !== "administrador" &&
-      task.userId.toString() !== req.userId
-    ) {
-      return res.status(403).json({ error: "No autorizado" });
+    if (!task) {
+      return res.status(404).json({
+        error: "Tarea no encontrada",
+      });
+    }
+
+    if (!puedeModificar(req, task)) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
     }
 
     task.tags.pull(tagId);
 
     await task.save();
-    const updatedTask = await Task.findById(id).populate("tags");
+
+    const updatedTask = await Task.findById(id)
+      .populate("tags");
 
     res.json(updatedTask);
   } catch (error) {
-    res.status(500).json({ error: "Error al eliminar tag" });
+    res.status(500).json({
+      error: "Error al eliminar tag",
+    });
   }
 });
 
 router.put("/tasks/:id/change-deleted-state", auth, async (req, res) => {
   try {
     const { id } = req.params;
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        error: "Identificador no válido",
+      });
+    }
+
     const task = await Task.findById(id);
+
+    if (!task) {
+      return res.status(404).json({
+        error: "Tarea no encontrada",
+      });
+    }
+
+    // D-03: Bloquear modificaciones de tareas ajenas
+    if (!puedeModificar(req, task)) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
+    }
 
     task.deleted = !task.deleted;
 
     await task.save();
+
     res.json(task);
   } catch (error) {
-    res.status(500).json({ error: "Error al actualizar la tarea" });
+    res.status(500).json({
+      error: "Error al actualizar la tarea",
+    });
   }
 });
 
 router.put("/tasks/:id", auth, async (req, res) => {
   try {
     const { id } = req.params;
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        error: "Identificador no válido",
+      });
+    }
+
     const task = await Task.findById(id);
-    if (!task) return res.status(404).json({ error: "Tarea no encontrada" });
+
+    if (!task) {
+      return res.status(404).json({
+        error: "Tarea no encontrada",
+      });
+    }
+
+    // D-03: Comprobar la propiedad de la tarea
+    if (!puedeModificar(req, task)) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
+    }
+
     if (task.completed === "pendiente") {
       task.completed = "en_proceso";
     } else if (task.completed === "en_proceso") {
       task.completed = "completada";
     }
+
     await task.save();
+
     res.json(task);
   } catch (error) {
-    res.status(500).json({ error: "Error al actualizar la tarea" });
+    res.status(500).json({
+      error: "Error al actualizar la tarea",
+    });
   }
 });
 
@@ -283,35 +430,57 @@ router.put("/tasks/:id", auth, async (req, res) => {
 
 router.delete("/tasks/delete-selected", auth, async (req, res) => {
   try {
-    const { ids } = req.body;
+    const { ids } = req.body || {};
 
-    const result = await Task.deleteMany({
+    if (!Array.isArray(ids) || !ids.every(validId)) {
+      return res.status(400).json({
+        error: "Identificadores no válidos",
+      });
+    }
+
+    const filtro = {
       _id: { $in: ids },
-    });
+      deleted: true,
+    };
+
+    // D-03: Impedir la eliminación de tareas ajenas
+    if (req.userRol !== "administrador") {
+      filtro.userId = req.userId;
+    }
+
+    const result = await Task.deleteMany(filtro);
 
     res.json({
       message: "Tareas eliminadas",
       deleted: result.deletedCount,
     });
   } catch (error) {
-    res.status(500).json({ error: "Error al eliminar tareas seleccionadas" });
+    res.status(500).json({
+      error: "Error al eliminar tareas seleccionadas",
+    });
   }
 });
 
 router.delete("/tasks", auth, async (req, res) => {
   try {
     if (req.userRol !== "administrador") {
-      return res.status(403).json({ error: "Acceso denegado" });
+      return res.status(403).json({
+        error: "Acceso denegado",
+      });
     }
 
-    const result = await Task.deleteMany({ deleted: true });
+    const result = await Task.deleteMany({
+      deleted: true,
+    });
 
     res.json({
       message: "Papelera vaciada",
       deleted: result.deletedCount,
     });
   } catch (error) {
-    res.status(500).json({ error: "Error al eliminar tareas" });
+    res.status(500).json({
+      error: "Error al eliminar tareas",
+    });
   }
 });
 
@@ -320,19 +489,26 @@ router.delete("/tasks", auth, async (req, res) => {
 router.delete("/tasks/:id", auth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { avisar } = req.body;
+    const { avisar } = req.body || {};
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        error: "Identificador no válido",
+      });
+    }
 
     const task = await Task.findById(id);
 
     if (!task) {
-      return res.status(404).json({ error: "Tarea no encontrada" });
+      return res.status(404).json({
+        error: "Tarea no encontrada",
+      });
     }
 
-    if (
-      req.userRol !== "administrador" &&
-      task.userId.toString() !== req.userId
-    ) {
-      return res.status(403).json({ error: "No autorizado" });
+    if (!puedeModificar(req, task)) {
+      return res.status(403).json({
+        error: "No autorizado",
+      });
     }
 
     if (!task.deleted) {
@@ -347,7 +523,7 @@ router.delete("/tasks/:id", auth, async (req, res) => {
 
     if (
       req.userRol === "administrador" &&
-      avisar &&
+      avisar === true &&
       task.userRol === "user" &&
       user?.email
     ) {
@@ -358,9 +534,13 @@ router.delete("/tasks/:id", auth, async (req, res) => {
       );
     }
 
-    res.json({ message: "Tarea eliminada definitivamente" });
+    res.json({
+      message: "Tarea eliminada definitivamente",
+    });
   } catch (error) {
-    res.status(500).json({ error: "Error al eliminar la tarea" });
+    res.status(500).json({
+      error: "Error al eliminar la tarea",
+    });
   }
 });
 
