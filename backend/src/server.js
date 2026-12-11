@@ -1,4 +1,10 @@
 require("dotenv").config();
+
+// D-03: Comprobar que la clave JWT está configurada
+if (!process.env.JWT_SECRET) {
+  throw new Error("Falta configurar JWT_SECRET");
+}
+
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
@@ -14,6 +20,7 @@ const multer = require("multer");
 
 app.set("trust proxy", 1);
 
+// D-04: Protección frente a ataques DoS
 const requestCounts = new Map();
 const WINDOW_MS = 60 * 1000;
 const MAX_REQUESTS = 20;
@@ -30,7 +37,7 @@ const rateLimiter = (req, res, next) => {
 
   if (record.count >= MAX_REQUESTS) {
     return res.status(429).json({
-      error: "Demasiadas peticiones. Limite excedido, intentalo en un minuto.",
+      error: "Demasiadas peticiones. Límite excedido, inténtalo en un minuto.",
     });
   }
 
@@ -51,6 +58,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
+// D-01: Restricción de orígenes mediante CORS
 const allowedOrigins = [
   "https://task-manager-app-fronted.onrender.com",
   "http://localhost:8100",
@@ -71,15 +79,17 @@ app.use(
 
 app.use(express.json());
 app.use("/uploads", express.static("uploads"));
+
 connectDB();
 
+// Rutas de la aplicación
 app.use("/api", rateLimiter, tasksRoutes);
 app.use("/auth", rateLimiter, authRoutes);
 app.use("/api", rateLimiter, tagRoutes);
 app.use("/api", rateLimiter, invitacionRoutes);
 
 app.get("/", (req, res) => {
-  res.send("¡Servidor ha fucnionado!");
+  res.send("¡Servidor funcionando correctamente!");
 });
 
 app.post("/upload", upload.single("image"), (req, res) => {
