@@ -19,7 +19,8 @@ const WINDOW_MS = 60 * 1000;
 const MAX_REQUESTS = 20;
 
 const rateLimiter = (req, res, next) => {
-  const ip = req.ip || req.connection.remoteAddress;
+  const forwarded = req.headers["x-forwarded-for"];
+  const ip = forwarded ? forwarded.split(",")[0].trim() : (req.ip || req.connection.remoteAddress);
   const now = Date.now();
   const record = requestCounts.get(ip);
 
